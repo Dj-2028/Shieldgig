@@ -19,31 +19,18 @@ export default function ClaimDetailPage() {
   const navigate = useNavigate();
   const [claim, setClaim] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
 
   useEffect(() => {
     if (user && id) {
       fetchClaim();
-      subscribeToUpdates();
     }
   }, [user, id]);
 
-  const fetchClaim = async () => {
-    const { data, error } = await supabase
-      .from('claims')
-      .select('*')
-      .eq('id', id)
-      .eq('worker_id', user.id)
-      .single();
+  // Realtime subscription for claim updates
+  useEffect(() => {
+    if (!user || !id) return;
 
-    if (error || !data) {
-      navigate('/dashboard');
-      return;
-    }
-    setClaim(data);
-    setLoading(false);
-  };
-
-  const subscribeToUpdates = () => {
     const channel = supabase
       .channel(`claim-${id}`)
       .on(
@@ -61,6 +48,39 @@ export default function ClaimDetailPage() {
       .subscribe();
 
     return () => supabase.removeChannel(channel);
+  }, [user, id]);
+
+  const fetchClaim = async () => {
+    setLoading(true);
+    setFetchError('');
+
+    try {
+      const { data, error } = await supabase
+        .from('claims')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Claim fetch error:', error);
+        setFetchError('Could not load claim. ' + (error.message || ''));
+        setLoading(false);
+        return;
+      }
+
+      if (!data) {
+        setFetchError('Claim not found.');
+        setLoading(false);
+        return;
+      }
+
+      setClaim(data);
+    } catch (err) {
+      console.error('Claim fetch error:', err);
+      setFetchError(err.message || 'Failed to load claim.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (loading) {
@@ -77,7 +97,26 @@ export default function ClaimDetailPage() {
     );
   }
 
-  if (!claim) return null;
+  if (fetchError || !claim) {
+    return (
+      <>
+        <Navbar />
+        <div className="page-container">
+          <div className="dashboard-loading">
+            <p style={{ color: 'var(--color-rejected)' }}>
+              {fetchError || 'Claim not found.'}
+            </p>
+            <button
+              className="btn btn--ghost"
+              onClick={() => navigate('/dashboard')}
+            >
+              ← Back to Dashboard
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -172,6 +211,34 @@ export default function ClaimDetailPage() {
                     : '❌ AI Verification — Rejected'
                 }
               />
+            </motion.div>
+          )}
+
+          {/* Rejected message */}
+          {claim.status === 'rejected' && (
+            <motion.div
+              className="card"
+              style={{ textAlign: 'center', marginTop: 'var(--space-lg)' }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.3 }}
+            >
+              <div className="card__body">
+                <span style={{ fontSize: '2.5rem' }}>❌</span>
+                <p style={{ color: 'var(--color-rejected)', fontWeight: 600, marginTop: 'var(--space-sm)' }}>
+                  Claim Not Verified
+                </p>
+                <p className="text-muted" style={{ marginTop: 'var(--space-xs)' }}>
+                  The AI could not verify this claim based on available evidence.
+                </p>
+                <button
+                  className="btn btn--ghost"
+                  style={{ marginTop: 'var(--space-md)' }}
+                  onClick={() => navigate('/dashboard')}
+                >
+                  ← Back to Dashboard
+                </button>
+              </div>
             </motion.div>
           )}
 
