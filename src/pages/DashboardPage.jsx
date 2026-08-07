@@ -26,41 +26,13 @@ export default function DashboardPage() {
   useEffect(() => {
     if (user) {
       fetchDashboardData();
-      subscribeToClaimUpdates();
     }
   }, [user]);
 
-  const fetchDashboardData = async () => {
-    setLoading(true);
-    try {
-      // Fetch active policy
-      const { data: policyData } = await supabase
-        .from('policies')
-        .select('*')
-        .eq('worker_id', user.id)
-        .eq('status', 'active')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .single();
+  // Realtime subscription for claim updates
+  useEffect(() => {
+    if (!user) return;
 
-      setPolicy(policyData);
-
-      // Fetch claims
-      const { data: claimsData } = await supabase
-        .from('claims')
-        .select('*')
-        .eq('worker_id', user.id)
-        .order('created_at', { ascending: false });
-
-      setClaims(claimsData || []);
-    } catch (err) {
-      console.error('Dashboard data fetch error:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const subscribeToClaimUpdates = () => {
     const channel = supabase
       .channel('claims-realtime')
       .on(
@@ -86,6 +58,38 @@ export default function DashboardPage() {
     return () => {
       supabase.removeChannel(channel);
     };
+  }, [user]);
+
+  const fetchDashboardData = async () => {
+    setLoading(true);
+    try {
+      // Fetch active policy (use maybeSingle to avoid error when no policy exists)
+      const { data: policyData, error: policyErr } = await supabase
+        .from('policies')
+        .select('*')
+        .eq('worker_id', user.id)
+        .eq('status', 'active')
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!policyErr) {
+        setPolicy(policyData);
+      }
+
+      // Fetch claims
+      const { data: claimsData } = await supabase
+        .from('claims')
+        .select('*')
+        .eq('worker_id', user.id)
+        .order('created_at', { ascending: false });
+
+      setClaims(claimsData || []);
+    } catch (err) {
+      console.error('Dashboard data fetch error:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (loading) {
@@ -124,12 +128,27 @@ export default function DashboardPage() {
             </motion.button>
           </div>
 
+          {!policy && (
+            <motion.div
+              className="form-message form-message--success"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              style={{ marginBottom: 'var(--space-lg)', textAlign: 'center' }}
+            >
+              No active policy yet.{' '}
+              <a href="/onboarding" style={{ fontWeight: 600 }}>
+                Complete onboarding
+              </a>{' '}
+              to get your AI-calculated premium!
+            </motion.div>
+          )}
+
           <div className="dashboard__grid">
-            <div className="dashboard__col dashboard__col--main">
+            <div className="dashboard__col">
               <PremiumCard policy={policy} />
               <ClaimHistoryList claims={claims} />
             </div>
-            <div className="dashboard__col dashboard__col--side">
+            <div className="dashboard__col">
               <CoverageStatus policy={policy} />
             </div>
           </div>
