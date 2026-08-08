@@ -6,6 +6,11 @@ const STATUS_CONFIG = {
     className: 'status-badge--pending',
     icon: '⏳',
   },
+  analyzing: {
+    label: 'Analyzing',
+    className: 'status-badge--verifying',
+    icon: '🤖',
+  },
   verifying: {
     label: 'Verifying',
     className: 'status-badge--verifying',
@@ -15,6 +20,11 @@ const STATUS_CONFIG = {
     label: 'Verified',
     className: 'status-badge--verified',
     icon: '✅',
+  },
+  pending_review: {
+    label: 'Under Review',
+    className: 'status-badge--pending-review',
+    icon: '🔎',
   },
   rejected: {
     label: 'Rejected',

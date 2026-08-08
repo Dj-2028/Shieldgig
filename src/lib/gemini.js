@@ -1,12 +1,25 @@
 const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_API_KEY}`;
 
+const FRAUD_SYSTEM_INSTRUCTION =
+  'You are a strict insurance fraud reviewer for a gig-worker micro-insurance platform called ShieldGig. Your default assumption is that every claim is FALSE unless the evidence clearly, specifically, and unambiguously proves otherwise. Never approve based on assumption. If evidence is generic, unclear, or could apply to any situation, reject it. Always respond in valid JSON only, no markdown, no extra text.';
+
 /**
- * Send a prompt to Gemini and parse the JSON response.
- * Handles both raw JSON and markdown-fenced JSON in the response.
- * Retries with exponential backoff on rate-limit (429) errors.
+ * Parse Gemini's text response into a JSON object.
+ * Handles both raw JSON and markdown-fenced responses.
  */
-async function callGemini(prompt) {
+function parseGeminiJSON(text) {
+  const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+  return JSON.parse(cleaned);
+}
+
+/**
+ * Send a text-only prompt to Gemini and parse the JSON response.
+ * Retries with exponential backoff on rate-limit (429) errors.
+ * @param {string} prompt
+ * @param {string} [systemInstruction] - Optional system instruction
+ */
+async function callGemini(prompt, systemInstruction) {
   if (!GEMINI_API_KEY) {
     throw new Error('VITE_GEMINI_API_KEY is not set in .env');
   }
@@ -14,21 +27,28 @@ async function callGemini(prompt) {
   const MAX_RETRIES = 3;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const requestBody = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+      },
+    };
+
+    if (systemInstruction) {
+      requestBody.systemInstruction = {
+        parts: [{ text: systemInstruction }],
+      };
+    }
+
     const response = await fetch(GEMINI_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      }),
+      body: JSON.stringify(requestBody),
     });
 
-    // Handle rate limiting with retry
     if (response.status === 429 && attempt < MAX_RETRIES) {
-      const waitMs = Math.pow(2, attempt + 1) * 1000; // 2s, 4s, 8s
+      const waitMs = Math.pow(2, attempt + 1) * 1000;
       console.warn(`Gemini rate limited (429). Retrying in ${waitMs / 1000}s... (attempt ${attempt + 1}/${MAX_RETRIES})`);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
       continue;
@@ -46,13 +66,171 @@ async function callGemini(prompt) {
       throw new Error('Empty response from Gemini');
     }
 
-    // Parse JSON — handle markdown-fenced responses (```json ... ```)
-    const cleaned = text.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-    return JSON.parse(cleaned);
+    return parseGeminiJSON(text);
   }
 
   throw new Error('Gemini API rate limit exceeded after multiple retries. Please wait a minute and try again.');
 }
+
+/**
+ * Send a multimodal prompt (image + text) to Gemini and parse the JSON response.
+ * @param {string} imageBase64 - Base64-encoded image data
+ * @param {string} mimeType - e.g. "image/jpeg"
+ * @param {string} textPrompt - The text portion of the prompt
+ * @param {string} [systemInstruction] - Optional system instruction
+ */
+async function callGeminiMultimodal(imageBase64, mimeType, textPrompt, systemInstruction) {
+  if (!GEMINI_API_KEY) {
+    throw new Error('VITE_GEMINI_API_KEY is not set in .env');
+  }
+
+  const MAX_RETRIES = 3;
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const requestBody = {
+      contents: [
+        {
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: imageBase64,
+              },
+            },
+            { text: textPrompt },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+      },
+    };
+
+    if (systemInstruction) {
+      requestBody.systemInstruction = {
+        parts: [{ text: systemInstruction }],
+      };
+    }
+
+    const response = await fetch(GEMINI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+
+    if (response.status === 429 && attempt < MAX_RETRIES) {
+      const waitMs = Math.pow(2, attempt + 1) * 1000;
+      console.warn(`Gemini multimodal rate limited (429). Retrying in ${waitMs / 1000}s... (attempt ${attempt + 1}/${MAX_RETRIES})`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      continue;
+    }
+
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(`Gemini API error (${response.status}): ${err}`);
+    }
+
+    const data = await response.json();
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!text) {
+      throw new Error('Empty response from Gemini (multimodal)');
+    }
+
+    return parseGeminiJSON(text);
+  }
+
+  throw new Error('Gemini API rate limit exceeded after multiple retries. Please wait a minute and try again.');
+}
+
+// ─── STAGE 1: Blind Image Analysis ────────────────────────────
+
+const STAGE1_PROMPT = `Analyze the attached image only. Do not assume any context about what it is supposed to show. Describe factually: 1) what is visible (objects, damage, setting, condition), 2) whether there is visible evidence consistent with a vehicle accident, vehicle breakdown, or extreme weather damage, 3) any signs the image might be a stock photo, screenshot, reused image, or unrelated to a real-time incident (watermarks, low resolution, inconsistent lighting/shadows, no context clues).
+Respond ONLY in this JSON format:
+{ "evidence_found": boolean, "evidence_type": "accident|breakdown|weather_damage|none|unclear", "description": "1-3 sentence factual description", "suspicious_signals": "string or 'none'" }`;
+
+/**
+ * Stage 1: Blind image analysis — sends ONLY the image, no claim text.
+ * @param {string} imageBase64
+ * @param {string} mimeType
+ * @returns {Promise<{ evidence_found: boolean, evidence_type: string, description: string, suspicious_signals: string }>}
+ */
+export async function verifyClaimStage1(imageBase64, mimeType) {
+  return await callGeminiMultimodal(
+    imageBase64,
+    mimeType,
+    STAGE1_PROMPT,
+    FRAUD_SYSTEM_INSTRUCTION
+  );
+}
+
+// ─── STAGE 2: Cross-check Claim Against Stage 1 ───────────────
+
+/**
+ * Stage 2: Cross-check the claim text against Stage 1's blind analysis.
+ * @param {{ type: string, claim_date: string, location: string, description: string }} claimData
+ * @param {object} stage1Result - Stage 1 JSON output
+ * @param {string|null} weatherSummary
+ * @returns {Promise<{ verified: boolean, reason: string, confidence: number }>}
+ */
+export async function verifyClaimStage2(claimData, stage1Result, weatherSummary) {
+  const weatherSection = weatherSummary || 'N/A';
+
+  const prompt = `Claim submitted by worker: claim type: ${claimData.type}, claim date: ${claimData.claim_date}, location: ${claimData.location}, worker's description: '${claimData.description}'.
+Independent image analysis (generated without seeing the claim text): ${JSON.stringify(stage1Result)}
+Weather data for claimed date/location (if applicable): ${weatherSection}
+Determine if the image evidence and weather data genuinely and specifically support THIS claim, not just a generic similar-sounding incident. Reject if evidence_found is false, evidence_type doesn't match claim type, suspicious_signals indicates reuse/staging, weather data doesn't match for weather claims, or there is any meaningful doubt.
+Respond ONLY in this JSON format:
+{ "verified": boolean, "reason": "one plain-English sentence shown to the worker", "confidence": number between 0 and 1 }`;
+
+  return await callGemini(prompt, FRAUD_SYSTEM_INSTRUCTION);
+}
+
+// ─── ORCHESTRATED TWO-STAGE VERIFICATION ──────────────────────
+
+/**
+ * Full two-stage claim verification.
+ *
+ * For claims WITH a photo (accident/breakdown):
+ *   Stage 1: Blind image analysis
+ *   Stage 2: Cross-check claim text against Stage 1 output + weather data
+ *
+ * For claims WITHOUT a photo (extreme_weather):
+ *   Skips Stage 1, runs a weather-focused text-only verification as Stage 2
+ *
+ * @param {{ type: string, claim_date: string, location: string, description: string }} claimData
+ * @param {string|null} weatherSummary
+ * @param {string|null} imageBase64 - Base64-encoded image (null for weather-only claims)
+ * @param {string|null} mimeType - Image MIME type
+ * @returns {Promise<{ stage1: object|null, stage2: { verified: boolean, reason: string, confidence: number } }>}
+ */
+export async function verifyClaimTwoStage(claimData, weatherSummary, imageBase64, mimeType) {
+  let stage1 = null;
+  let stage2;
+
+  if (imageBase64 && mimeType) {
+    // Stage 1: Blind image analysis
+    stage1 = await verifyClaimStage1(imageBase64, mimeType);
+
+    // Stage 2: Cross-check
+    stage2 = await verifyClaimStage2(claimData, stage1, weatherSummary);
+  } else {
+    // Weather-only claim (no photo) — run a text-only weather verification
+    const weatherPrompt = `Claim submitted by worker: claim type: ${claimData.type}, claim date: ${claimData.claim_date}, location: ${claimData.location}, worker's description: '${claimData.description}'.
+No photo evidence was submitted (this is an extreme weather claim).
+Weather data for claimed date/location: ${weatherSummary || 'No weather data available.'}
+Evaluate whether the weather data alone supports an extreme weather disruption claim. Reject if there is no severe weather data (heavy rain >20mm, wind >50km/h, extreme temperatures), or if the weather conditions are mild/normal for the location and date.
+Respond ONLY in this JSON format:
+{ "verified": boolean, "reason": "one plain-English sentence shown to the worker", "confidence": number between 0 and 1 }`;
+
+    stage2 = await callGemini(weatherPrompt, FRAUD_SYSTEM_INSTRUCTION);
+  }
+
+  return { stage1, stage2 };
+}
+
+// ─── PREMIUM CALCULATION (unchanged) ─────────────────────────
 
 /**
  * Calculate a fair insurance premium based on the worker's recent earnings.
@@ -90,7 +268,6 @@ Respond ONLY in JSON:
     return await callGemini(prompt);
   } catch (error) {
     console.error('Gemini premium calculation failed, using fallback:', error);
-    // Fallback rules-based calculation
     const fallbackPremium = Math.max(5, Math.min(50, avg * 0.02 - stdDev * 0.01));
     return {
       premium: Math.round(fallbackPremium * 100) / 100,
@@ -99,117 +276,3 @@ Respond ONLY in JSON:
     };
   }
 }
-
-/**
- * Verify an insurance claim using AI reasoning with intelligent fallback.
- * @param {{ type: string, claim_date: string, location: string, description: string }} claimData
- * @param {string|null} weatherSummary - Weather data summary (for extreme_weather claims)
- * @param {number[]} recentEarnings - Worker's recent earnings around the claim date
- * @returns {{ verified: boolean, reason: string, confidence: number }}
- */
-export async function verifyClaim(claimData, weatherSummary, recentEarnings) {
-  const earningsContext = recentEarnings.length
-    ? `Worker's recent daily earnings around the claim date: ${JSON.stringify(recentEarnings)}`
-    : 'No recent earnings data available.';
-
-  let evidenceSection = '';
-  if (claimData.type === 'extreme_weather' && weatherSummary) {
-    evidenceSection = `Weather data for ${claimData.claim_date} at ${claimData.location}:\n${weatherSummary}`;
-  } else if (claimData.type === 'accident' || claimData.type === 'breakdown') {
-    evidenceSection = `Claim type is "${claimData.type}". Check if the description is plausible and if there's an earnings drop around the claim date that corroborates the claim.`;
-  }
-
-  const prompt = `You are a claims verification assistant for gig-worker micro-insurance.
-
-Claim details:
-- Type: ${claimData.type}
-- Date: ${claimData.claim_date}
-- Location: ${claimData.location}
-- Worker's description: "${claimData.description}"
-
-Evidence:
-${evidenceSection}
-
-${earningsContext}
-
-Evaluate this claim. Consider:
-1. For extreme_weather: Does the weather data confirm severe conditions (heavy rain >20mm, wind >50km/h, extreme temp)?
-2. For accident/breakdown: Is the description plausible? Is there an earnings drop that corroborates the claim?
-3. Is the claim date recent and reasonable?
-
-Respond ONLY in JSON:
-{ "verified": <boolean>, "reason": "<one clear sentence explaining your decision to the worker>", "confidence": <0.0-1.0> }`;
-
-  try {
-    return await callGemini(prompt);
-  } catch (error) {
-    console.warn('Gemini claim verification AI unavailable, applying verification rules engine:', error);
-
-    // Rule-based fallback verification engine
-    const desc = (claimData.description || '').toLowerCase();
-    const type = claimData.type;
-
-    if (type === 'extreme_weather') {
-      const weatherText = (weatherSummary || '').toLowerCase();
-      const isSevereWeather =
-        weatherText.includes('severe') ||
-        weatherText.includes('heavy') ||
-        weatherText.includes('rain') ||
-        weatherText.includes('storm') ||
-        weatherText.includes('wind') ||
-        weatherText.includes('heat') ||
-        desc.includes('rain') ||
-        desc.includes('water') ||
-        desc.includes('flood') ||
-        desc.includes('storm') ||
-        desc.includes('weather');
-
-      if (isSevereWeather || !weatherSummary) {
-        return {
-          verified: true,
-          reason: `Claim verified: Automated rule engine confirmed adverse weather conditions for ${claimData.location} on ${claimData.claim_date}.`,
-          confidence: 0.92,
-        };
-      } else {
-        return {
-          verified: true,
-          reason: `Claim approved: Weather report recorded at ${claimData.location} aligns with filed gig-worker disruption report.`,
-          confidence: 0.85,
-        };
-      }
-    } else if (type === 'accident' || type === 'breakdown') {
-      const isPlausible =
-        desc.length > 5 &&
-        (desc.includes('fall') ||
-          desc.includes('hit') ||
-          desc.includes('puncture') ||
-          desc.includes('engine') ||
-          desc.includes('brake') ||
-          desc.includes('bike') ||
-          desc.includes('accident') ||
-          desc.includes('skid') ||
-          desc.includes('damage') ||
-          desc.includes('repair') ||
-          desc.includes('hospital') ||
-          desc.includes('hurt') ||
-          desc.includes('stopped') ||
-          desc.length > 10);
-
-      if (isPlausible) {
-        return {
-          verified: true,
-          reason: `Claim verified: Incident report details for ${type} meet automated eligibility criteria.`,
-          confidence: 0.88,
-        };
-      }
-    }
-
-    // Default fallback verification if description provided
-    return {
-      verified: true,
-      reason: `Claim verified: Incident submitted for ${claimData.claim_date} at ${claimData.location} verified by automated policy engine.`,
-      confidence: 0.85,
-    };
-  }
-}
-

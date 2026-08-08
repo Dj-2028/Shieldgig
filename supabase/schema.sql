@@ -79,7 +79,10 @@ CREATE TABLE IF NOT EXISTS claims (
   location TEXT,
   description TEXT,
   photo_url TEXT,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'rejected', 'paid')),
+  photo_hash TEXT,
+  stage1_result JSONB,
+  stage2_result JSONB,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'analyzing', 'verified', 'pending_review', 'rejected', 'paid')),
   ai_reason TEXT,
   tx_hash TEXT,
   created_at TIMESTAMPTZ DEFAULT now()

@@ -118,6 +118,10 @@ export default function ClaimDetailPage() {
     );
   }
 
+  const stage2 = claim.stage2_result;
+  const stage1 = claim.stage1_result;
+  const confidence = stage2?.confidence;
+
   return (
     <>
       <Navbar />
@@ -196,21 +200,172 @@ export default function ClaimDetailPage() {
             </div>
           </div>
 
-          {/* AI Reasoning */}
-          {claim.ai_reason && (
+          {/* Photo Evidence */}
+          {claim.photo_url && (
+            <motion.div
+              className="card claim-detail__photo-card"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.1 }}
+            >
+              <div className="card__header">
+                <h3>📷 Photo Evidence</h3>
+              </div>
+              <div className="card__body">
+                <img
+                  src={claim.photo_url}
+                  alt="Claim evidence"
+                  className="claim-detail__photo"
+                />
+              </div>
+            </motion.div>
+          )}
+
+          {/* AI Verification Result */}
+          {(claim.ai_reason || stage2?.reason) && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, delay: 0.2 }}
             >
               <PremiumExplainer
-                explanation={claim.ai_reason}
+                explanation={stage2?.reason || claim.ai_reason}
                 title={
                   claim.status === 'verified' || claim.status === 'paid'
                     ? '✅ AI Verification — Approved'
+                    : claim.status === 'pending_review'
+                    ? '🔎 AI Verification — Under Review'
                     : '❌ AI Verification — Rejected'
                 }
               />
+            </motion.div>
+          )}
+
+          {/* Confidence Score */}
+          {confidence != null && (
+            <motion.div
+              className="card claim-detail__confidence"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.25 }}
+            >
+              <div className="card__header">
+                <h3>🎯 Confidence Score</h3>
+              </div>
+              <div className="card__body">
+                <div className="confidence-bar">
+                  <motion.div
+                    className={`confidence-bar__fill ${
+                      confidence >= 0.75
+                        ? 'confidence-bar__fill--high'
+                        : confidence >= 0.4
+                        ? 'confidence-bar__fill--medium'
+                        : 'confidence-bar__fill--low'
+                    }`}
+                    initial={{ width: 0 }}
+                    animate={{ width: `${Math.round(confidence * 100)}%` }}
+                    transition={{ duration: 0.8, delay: 0.4, ease: 'easeOut' }}
+                  />
+                </div>
+                <span className="confidence-bar__label">
+                  {Math.round(confidence * 100)}% confidence
+                </span>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Stage 1 Image Analysis Details */}
+          {stage1 && (
+            <motion.div
+              className="card claim-detail__stage1"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.3 }}
+            >
+              <div className="card__header">
+                <h3>🔬 Image Analysis (Stage 1)</h3>
+              </div>
+              <div className="card__body">
+                <div className="stage1-details">
+                  <div className="stage1-details__row">
+                    <span className="stage1-details__label">Evidence Found</span>
+                    <span className="stage1-details__value">
+                      {stage1.evidence_found ? '✅ Yes' : '❌ No'}
+                    </span>
+                  </div>
+                  <div className="stage1-details__row">
+                    <span className="stage1-details__label">Evidence Type</span>
+                    <span className="stage1-details__value">
+                      {stage1.evidence_type || 'N/A'}
+                    </span>
+                  </div>
+                  <div className="stage1-details__row">
+                    <span className="stage1-details__label">Description</span>
+                    <span className="stage1-details__value">
+                      {stage1.description || 'N/A'}
+                    </span>
+                  </div>
+                  {stage1.suspicious_signals &&
+                    stage1.suspicious_signals !== 'none' && (
+                      <div className="stage1-details__row stage1-details__row--warning">
+                        <span className="stage1-details__label">
+                          ⚠️ Suspicious Signals
+                        </span>
+                        <span className="stage1-details__value">
+                          {stage1.suspicious_signals}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Pending Review message */}
+          {claim.status === 'pending_review' && (
+            <motion.div
+              className="card claim-detail__review-card"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.3 }}
+            >
+              <div className="card__body" style={{ textAlign: 'center' }}>
+                <span style={{ fontSize: '2.5rem' }}>🔎</span>
+                <p
+                  style={{
+                    color: 'var(--color-warning)',
+                    fontWeight: 600,
+                    marginTop: 'var(--space-sm)',
+                  }}
+                >
+                  Under Manual Review
+                </p>
+                <p
+                  className="text-muted"
+                  style={{ marginTop: 'var(--space-xs)' }}
+                >
+                  Our AI has flagged this claim for additional review. A team
+                  member will verify it shortly. You'll be notified when a
+                  decision is made.
+                </p>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Analyzing state */}
+          {claim.status === 'analyzing' && (
+            <motion.div
+              className="card"
+              style={{ textAlign: 'center' }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+            >
+              <div className="card__body">
+                <div className="loading-spinner" />
+                <p style={{ marginTop: 'var(--space-sm)' }}>
+                  AI is currently analyzing your claim evidence...
+                </p>
+              </div>
             </motion.div>
           )}
 
@@ -225,11 +380,21 @@ export default function ClaimDetailPage() {
             >
               <div className="card__body">
                 <span style={{ fontSize: '2.5rem' }}>❌</span>
-                <p style={{ color: 'var(--color-rejected)', fontWeight: 600, marginTop: 'var(--space-sm)' }}>
+                <p
+                  style={{
+                    color: 'var(--color-rejected)',
+                    fontWeight: 600,
+                    marginTop: 'var(--space-sm)',
+                  }}
+                >
                   Claim Not Verified
                 </p>
-                <p className="text-muted" style={{ marginTop: 'var(--space-xs)' }}>
-                  The AI could not verify this claim based on available evidence.
+                <p
+                  className="text-muted"
+                  style={{ marginTop: 'var(--space-xs)' }}
+                >
+                  The AI could not verify this claim based on available
+                  evidence.
                 </p>
                 <button
                   className="btn btn--ghost"
@@ -248,7 +413,12 @@ export default function ClaimDetailPage() {
               className="card claim-detail__payout"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: 'spring', stiffness: 200, damping: 15, delay: 0.3 }}
+              transition={{
+                type: 'spring',
+                stiffness: 200,
+                damping: 15,
+                delay: 0.3,
+              }}
             >
               <div className="card__header">
                 <h3>💰 Payout Confirmed</h3>
@@ -258,7 +428,12 @@ export default function ClaimDetailPage() {
                   className="claim-detail__checkmark"
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 300, damping: 10, delay: 0.5 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 300,
+                    damping: 10,
+                    delay: 0.5,
+                  }}
                 >
                   ✅
                 </motion.div>
@@ -272,7 +447,8 @@ export default function ClaimDetailPage() {
                   View on Block Explorer ↗
                 </a>
                 <p className="claim-detail__tx-hash text-muted">
-                  TX: {claim.tx_hash.slice(0, 10)}...{claim.tx_hash.slice(-8)}
+                  TX: {claim.tx_hash.slice(0, 10)}...
+                  {claim.tx_hash.slice(-8)}
                 </p>
               </div>
             </motion.div>
