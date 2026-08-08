@@ -31,7 +31,13 @@ export default function LoginPage() {
       }
       navigate('/onboarding');
     } catch (err) {
-      setError(err.message || 'Authentication failed. Please try again.');
+      if (err.message === 'Failed to fetch' || err.name === 'TypeError') {
+        setError(
+          'Unable to connect to Supabase. Please ensure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set in Vercel Environment Variables, then REDEPLOY the project on Vercel.'
+        );
+      } else {
+        setError(err.message || 'Authentication failed. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
