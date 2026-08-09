@@ -181,10 +181,42 @@ export async function verifyClaimStage2(claimData, stage1Result, weatherSummary)
 Independent image analysis (generated without seeing the claim text): ${JSON.stringify(stage1Result)}
 Weather data for claimed date/location (if applicable): ${weatherSection}
 Determine if the image evidence and weather data genuinely and specifically support THIS claim, not just a generic similar-sounding incident. Reject if evidence_found is false, evidence_type doesn't match claim type, suspicious_signals indicates reuse/staging, weather data doesn't match for weather claims, or there is any meaningful doubt.
+IMPORTANT: You MUST include a non-empty, clear "reason" in plain English (not technical/JSON-speak) explaining the exact decision to the worker — e.g. "The photo shows clear vehicle damage matching a collision, and the timing lines up with your claim" or "The image does not show any visible damage consistent with a breakdown, so this claim could not be verified."
 Respond ONLY in this JSON format:
-{ "verified": boolean, "reason": "one plain-English sentence shown to the worker", "confidence": number between 0 and 1 }`;
+{ "verified": boolean, "reason": "non-empty plain-English explanation for the worker", "confidence": number between 0 and 1 }`;
 
-  return await callGemini(prompt, FRAUD_SYSTEM_INSTRUCTION);
+  let res;
+  try {
+    res = await callGemini(prompt, FRAUD_SYSTEM_INSTRUCTION);
+  } catch (err) {
+    console.warn('Stage 2 call failed on first attempt:', err);
+  }
+
+  // If Stage 2 returns an empty or missing reason, treat as parsing error and retry once
+  if (!res || !res.reason || typeof res.reason !== 'string' || !res.reason.trim()) {
+    console.warn('Stage 2 returned empty or missing reason. Retrying call once...');
+    try {
+      res = await callGemini(prompt, FRAUD_SYSTEM_INSTRUCTION);
+    } catch (retryErr) {
+      console.error('Stage 2 retry failed:', retryErr);
+    }
+  }
+
+  if (!res || typeof res !== 'object') res = {};
+
+  if (!res.reason || typeof res.reason !== 'string' || !res.reason.trim()) {
+    res.reason = "We couldn't verify this claim due to insufficient evidence.";
+  }
+
+  if (typeof res.verified !== 'boolean') {
+    res.verified = false;
+  }
+
+  if (typeof res.confidence !== 'number') {
+    res.confidence = 0.5;
+  }
+
+  return res;
 }
 
 // ─── ORCHESTRATED TWO-STAGE VERIFICATION ──────────────────────
@@ -221,10 +253,36 @@ export async function verifyClaimTwoStage(claimData, weatherSummary, imageBase64
 No photo evidence was submitted (this is an extreme weather claim).
 Weather data for claimed date/location: ${weatherSummary || 'No weather data available.'}
 Evaluate whether the weather data alone supports an extreme weather disruption claim. Reject if there is no severe weather data (heavy rain >20mm, wind >50km/h, extreme temperatures), or if the weather conditions are mild/normal for the location and date.
+IMPORTANT: You MUST include a non-empty, clear "reason" in plain English (not technical/JSON-speak) explaining the decision to the worker.
 Respond ONLY in this JSON format:
-{ "verified": boolean, "reason": "one plain-English sentence shown to the worker", "confidence": number between 0 and 1 }`;
+{ "verified": boolean, "reason": "non-empty plain-English explanation for the worker", "confidence": number between 0 and 1 }`;
 
-    stage2 = await callGemini(weatherPrompt, FRAUD_SYSTEM_INSTRUCTION);
+    let res;
+    try {
+      res = await callGemini(weatherPrompt, FRAUD_SYSTEM_INSTRUCTION);
+    } catch (err) {
+      console.warn('Stage 2 weather call failed on first attempt:', err);
+    }
+
+    if (!res || !res.reason || typeof res.reason !== 'string' || !res.reason.trim()) {
+      console.warn('Stage 2 weather returned empty or missing reason. Retrying call once...');
+      try {
+        res = await callGemini(weatherPrompt, FRAUD_SYSTEM_INSTRUCTION);
+      } catch (retryErr) {
+        console.error('Stage 2 weather retry failed:', retryErr);
+      }
+    }
+
+    if (!res || typeof res !== 'object') res = {};
+
+    if (!res.reason || typeof res.reason !== 'string' || !res.reason.trim()) {
+      res.reason = "We couldn't verify this claim due to insufficient evidence.";
+    }
+
+    if (typeof res.verified !== 'boolean') res.verified = false;
+    if (typeof res.confidence !== 'number') res.confidence = 0.5;
+
+    stage2 = res;
   }
 
   return { stage1, stage2 };

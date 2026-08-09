@@ -1376,3 +1376,125 @@ img {
   border: 1px solid var(--color-warning);
   background: var(--color-warning-bg);
 }
+
+/* ============================================================
+   Shadcn UI Alert Component Styles
+   ============================================================ */
+.alert {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  padding: var(--space-md) var(--space-lg);
+  font-size: var(--font-size-sm);
+  background: var(--color-bg-card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: all var(--transition-base);
+}
+
+.alert--default {
+  border-color: var(--color-border);
+  background: var(--color-bg-card);
+  color: var(--color-text-primary);
+}
+
+.alert--success {
+  border-color: hsl(150, 70%, 45%);
+  background: hsla(150, 70%, 45%, 0.12);
+  color: hsl(150, 70%, 90%);
+}
+.alert--success .alert__title {
+  color: hsl(150, 70%, 45%);
+}
+
+.alert--info,
+.alert--warning {
+  border-color: hsl(35, 90%, 55%);
+  background: hsla(35, 90%, 55%, 0.12);
+  color: hsl(35, 90%, 90%);
+}
+.alert--info .alert__title,
+.alert--warning .alert__title {
+  color: hsl(35, 90%, 55%);
+}
+
+.alert--destructive {
+  border-color: hsl(0, 70%, 55%);
+  background: hsla(0, 70%, 55%, 0.12);
+  color: hsl(0, 70%, 90%);
+}
+.alert--destructive .alert__title {
+  color: hsl(0, 70%, 55%);
+}
+
+.alert__title {
+  font-weight: 700;
+  font-size: var(--font-size-base);
+  margin-bottom: 2px;
+  line-height: 1.3;
+}
+
+.alert__description {
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+
+/* ============================================================
+   Claim History Item Reason Preview
+   ============================================================ */
+.claim-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-glass);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.claim-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+}
+
+.claim-item__reason-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-top: var(--space-xs);
+  border-top: 1px dashed var(--color-border);
+  margin-top: 2px;
+}
+
+.claim-item__reason-text {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claim-item__view-link {
+  font-size: var(--font-size-xs);
+  color: var(--color-primary);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color var(--transition-fast);
+}
+
+.claim-item:hover .claim-item__view-link {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+}
+

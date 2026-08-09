@@ -6,12 +6,88 @@ import { supabase } from '../lib/supabase';
 import Navbar from '../components/Navbar';
 import StatusBadge from '../components/StatusBadge';
 import PremiumExplainer from '../components/PremiumExplainer';
+import { Alert, AlertTitle, AlertDescription } from '../components/ui/Alert';
 
 const CLAIM_TYPE_LABELS = {
   accident: '🚗 Accident',
   breakdown: '🔧 Vehicle Breakdown',
   extreme_weather: '🌧️ Extreme Weather',
 };
+
+function getAlertConfig(status, aiReason, stage2Reason) {
+  const reason =
+    aiReason ||
+    stage2Reason ||
+    (status === 'verified' || status === 'paid'
+      ? 'Photo evidence matches claim type and weather data confirms conditions on this date.'
+      : status === 'pending_review'
+      ? 'The photo shows possible damage, but image quality made it hard to confirm with full confidence — this claim has been flagged for manual review.'
+      : status === 'rejected'
+      ? 'The uploaded photo does not show damage consistent with a breakdown or accident claim.'
+      : status === 'analyzing' || status === 'pending'
+      ? 'AI is reviewing your claim and evidence now...'
+      : 'We are reviewing your claim and evidence.');
+
+  if (status === 'verified' || status === 'paid') {
+    return {
+      variant: 'success',
+      title: 'Claim Verified',
+      reason,
+      icon: (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '2px' }}>
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+      ),
+    };
+  }
+
+  if (status === 'pending_review') {
+    return {
+      variant: 'info',
+      title: 'Flagged for Manual Review',
+      reason,
+      icon: (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '2px' }}>
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+      ),
+    };
+  }
+
+  if (status === 'analyzing' || status === 'pending') {
+    return {
+      variant: 'info',
+      title: 'Analyzing Evidence',
+      reason: 'AI is reviewing your claim and evidence now...',
+      icon: <div className="loading-spinner loading-spinner--sm" style={{ flexShrink: 0, marginTop: '2px' }} />,
+    };
+  }
+
+  if (status === 'rejected') {
+    return {
+      variant: 'destructive',
+      title: 'Claim Not Verified',
+      reason,
+      icon: (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '2px' }}>
+          <circle cx="12" cy="12" r="10" />
+          <line x1="15" y1="9" x2="9" y2="15" />
+          <line x1="9" y1="9" x2="15" y2="15" />
+        </svg>
+      ),
+    };
+  }
+
+  return {
+    variant: 'default',
+    title: 'Claim Status',
+    reason,
+    icon: null,
+  };
+}
 
 export default function ClaimDetailPage() {
   const { id } = useParams();
@@ -151,6 +227,29 @@ export default function ClaimDetailPage() {
               <StatusBadge key={claim.status} status={claim.status} size="lg" />
             </AnimatePresence>
           </div>
+
+          {/* Reason Alert Banner - Rendered prominently for every status */}
+          {(() => {
+            const config = getAlertConfig(claim.status, claim.ai_reason, stage2?.reason);
+            return (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3 }}
+                style={{ marginBottom: 'var(--space-lg)' }}
+              >
+                <Alert variant={config.variant}>
+                  <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                    {config.icon}
+                    <div>
+                      <AlertTitle>{config.title}</AlertTitle>
+                      <AlertDescription>{config.reason}</AlertDescription>
+                    </div>
+                  </div>
+                </Alert>
+              </motion.div>
+            );
+          })()}
 
           {/* Info grid */}
           <div className="claim-detail__grid">

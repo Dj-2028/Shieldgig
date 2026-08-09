@@ -68,6 +68,7 @@ export default function ClaimFormPage() {
       return;
     }
 
+    let createdClaimId = null;
     try {
       // ─── Step 1: Create claim in Supabase ─────────────
       setStatus('submitting');
@@ -81,12 +82,14 @@ export default function ClaimFormPage() {
           claim_date: formData.claim_date,
           location: formData.location,
           description: formData.description,
-          status: 'pending',
+          status: 'analyzing',
+          ai_reason: 'AI is reviewing your claim and evidence now...',
         })
         .select()
         .single();
 
       if (insertErr) throw insertErr;
+      createdClaimId = claim.id;
 
       // ─── Step 2: Photo processing ─────────────────────
       let imageBase64 = null;
@@ -102,24 +105,24 @@ export default function ClaimFormPage() {
 
         // Check for duplicate
         setStatusMessage('🔎 Checking for duplicate images...');
-        const { isDuplicate, existingClaimId } = await checkDuplicateImage(
+        const { isDuplicate } = await checkDuplicateImage(
           photoHash,
           user.id
         );
 
         if (isDuplicate) {
+          const dupReason =
+            'This photo matches one already submitted in a previous claim, so it could not be accepted as new evidence.';
           // Auto-reject — duplicate image
           await supabase
             .from('claims')
             .update({
               status: 'rejected',
               photo_hash: photoHash,
-              ai_reason:
-                'Claim rejected: Duplicate image detected. This photo was already used in a previous claim submission.',
+              ai_reason: dupReason,
               stage2_result: {
                 verified: false,
-                reason:
-                  'Duplicate image detected. This photo was already used in a previous claim submission.',
+                reason: dupReason,
                 confidence: 0,
               },
             })
@@ -161,7 +164,10 @@ export default function ClaimFormPage() {
       setStatus('analyzing');
       await supabase
         .from('claims')
-        .update({ status: 'analyzing' })
+        .update({
+          status: 'analyzing',
+          ai_reason: 'AI is reviewing your claim and evidence now...',
+        })
         .eq('id', claim.id);
 
       // ─── Step 4: Gather weather data ──────────────────
@@ -179,7 +185,7 @@ export default function ClaimFormPage() {
       }
 
       // ─── Step 5: Two-stage AI verification ────────────
-      setStatusMessage('🤖 AI is analyzing evidence (Stage 1: Image)...');
+      setStatusMessage('🤖 AI is analyzing evidence...');
 
       let verificationResult;
       try {
@@ -190,23 +196,24 @@ export default function ClaimFormPage() {
           mimeType
         );
       } catch (aiErr) {
-        console.error('AI verification failed:', aiErr);
-        // On AI failure, reject — do NOT auto-approve
+        console.error('AI verification failed completely:', aiErr);
+        const apiErrorReason =
+          "We hit a temporary issue reviewing your claim automatically — it's been queued for manual review";
         await supabase
           .from('claims')
           .update({
-            status: 'rejected',
-            ai_reason: `Verification failed: ${aiErr.message}`,
+            status: 'pending_review',
+            ai_reason: apiErrorReason,
             stage2_result: {
               verified: false,
-              reason: `AI verification unavailable: ${aiErr.message}`,
-              confidence: 0,
+              reason: apiErrorReason,
+              confidence: 0.5,
             },
           })
           .eq('id', claim.id);
 
         setStatus('done');
-        setStatusMessage('❌ Verification failed. Please try again later.');
+        setStatusMessage("🔎 Claim queued for manual review.");
         setTimeout(() => navigate(`/claim/${claim.id}`), 2000);
         return;
       }
@@ -217,20 +224,36 @@ export default function ClaimFormPage() {
 
       // ─── Step 6: Apply threshold logic ────────────────
       let newStatus;
+      let finalReason = stage2?.reason;
+
       if (stage2.verified && stage2.confidence >= 0.75) {
         newStatus = 'verified';
+        if (!finalReason) {
+          finalReason =
+            'Photo evidence matches claim type and weather data confirms conditions on this date.';
+        }
       } else if (stage2.confidence >= 0.4) {
         newStatus = 'pending_review';
+        if (!finalReason) {
+          finalReason =
+            'The photo shows possible damage, but image quality made it hard to confirm with full confidence — this claim has been flagged for manual review.';
+        }
       } else {
         newStatus = 'rejected';
+        if (!finalReason) {
+          finalReason =
+            'The uploaded photo does not show damage consistent with a breakdown or accident claim.';
+        }
       }
 
-      // Save both stage outputs
+      // Save updated result
+      stage2.reason = finalReason;
+
       await supabase
         .from('claims')
         .update({
           status: newStatus,
-          ai_reason: stage2.reason,
+          ai_reason: finalReason,
           stage1_result: stage1,
           stage2_result: stage2,
         })
@@ -266,7 +289,7 @@ export default function ClaimFormPage() {
         setStatusMessage('✅ Claim verified and payout sent!');
       } else if (newStatus === 'pending_review') {
         setStatusMessage(
-          '🔎 Claim is under manual review. We\'ll update you soon.'
+          "🔎 Claim is under manual review. We'll update you soon."
         );
       } else {
         setStatusMessage('❌ Claim was not verified.');
@@ -274,6 +297,23 @@ export default function ClaimFormPage() {
 
       setTimeout(() => navigate(`/claim/${claim.id}`), 2000);
     } catch (err) {
+      console.error('Submission error:', err);
+      if (createdClaimId) {
+        const errorReason =
+          "We hit a temporary issue reviewing your claim automatically — it's been queued for manual review";
+        await supabase
+          .from('claims')
+          .update({
+            status: 'pending_review',
+            ai_reason: errorReason,
+            stage2_result: {
+              verified: false,
+              reason: errorReason,
+              confidence: 0.5,
+            },
+          })
+          .eq('id', createdClaimId);
+      }
       setStatus('error');
       setError(err.message || 'Something went wrong. Please try again.');
     }
